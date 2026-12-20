@@ -119,14 +119,17 @@ public class BypassTileService extends TileService {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     if (subtitleOverride != null) {
                         tile.setSubtitle(subtitleOverride);
+                    } else if (st.isChargingBackWarning()) {
+                        tile.setSubtitle(st.getUsbRailTag() + " \u2022 Charging!");
                     } else {
+                        String rail = st.getUsbRailTag();
                         String temp = st.getShortTemp();
-                        String core = "-".equals(st.adcMa) ? "ON" : "ON \u2022 " + st.adcMa + "mA";
+                        String core = "-".equals(st.adcMa) ? rail : rail + " \u2022 " + st.adcMa + "mA";
                         tile.setSubtitle(temp.isEmpty() ? core : core + " \u2022 " + temp);
                     }
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    tile.setStateDescription("Active");
+                    tile.setStateDescription(st.isChargingBackWarning() ? "Active (charging warning)" : "Active");
                 }
             } else {
                 tile.setState(Tile.STATE_INACTIVE);

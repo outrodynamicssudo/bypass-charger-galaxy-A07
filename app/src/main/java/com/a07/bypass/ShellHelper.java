@@ -13,7 +13,8 @@ import java.util.concurrent.TimeUnit;
 public final class ShellHelper {
     public static final String SCRIPT_PATH = "/data/local/tmp/bp.sh";
     public static final String SCRIPT_TMP_PATH = "/data/local/tmp/bp.sh.tmp";
-    public static final String SCRIPT_VER_TAG = "# BP_VER=3";
+    public static final String CONF_PATH = "/data/local/tmp/bp.conf";
+    public static final String SCRIPT_VER_TAG = "# BP_VER=4";
     private static final int MAX_OUTPUT_CHARS = 65536;
 
     private ShellHelper() {}
@@ -26,6 +27,20 @@ public final class ShellHelper {
             this.code = code;
             this.output = output;
         }
+    }
+
+    public static String normalizeMode(String mode) {
+        return BypassStatus.MODE_HV.equalsIgnoreCase(mode)
+                ? BypassStatus.MODE_HV
+                : BypassStatus.MODE_5V;
+    }
+
+    public static int normalizeIcl(String mode, int iclUa) {
+        int val = Math.max(500000, iclUa);
+        if (BypassStatus.MODE_HV.equals(normalizeMode(mode))) {
+            return Math.min(2000000, val);
+        }
+        return Math.min(3000000, val);
     }
 
     public static ExecResult runSu(String command, int timeoutSec) {
@@ -130,6 +145,23 @@ public final class ShellHelper {
         }
     }
 
+    private static boolean ensureScriptUpToDate(Context context, BypassStatus status) {
+        if (status.hasScript && status.scriptUpToDate) {
+            return true;
+        }
+        ExecResult installRes = installScript(context);
+        if (installRes.code != 0 || !installRes.output.contains("INSTALL_OK")) {
+            String detail = installRes.output.trim();
+            status.errorMessage = detail.isEmpty()
+                    ? "Failed to install bp.sh v4 to /data/local/tmp"
+                    : "Failed to install bp.sh v4: " + detail;
+            return false;
+        }
+        status.hasScript = true;
+        status.scriptUpToDate = true;
+        return true;
+    }
+
     public static BypassStatus readStatus() {
         String cmd = "p=$(cat /data/local/tmp/bp.pid 2>/dev/null); "
                 + "loop=0; "
@@ -137,20 +169,29 @@ public final class ShellHelper {
                 + "has=0; ver=0; "
                 + "if [ -f " + SCRIPT_PATH + " ]; then has=1; "
                 + "grep -q '^" + SCRIPT_VER_TAG + "$' " + SCRIPT_PATH + " 2>/dev/null && ver=1; fi; "
+                + "cm=5v; ci=2000000; "
+                + "if [ -r " + CONF_PATH + " ]; then "
+                + "while IFS='=' read -r k v; do "
+                + "case \"$k\" in MODE) cm=\"$v\" ;; ICL) ci=\"$v\" ;; esac; "
+                + "done < " + CONF_PATH + "; fi; "
                 + "echo \"STATUS=$(cat /sys/class/power_supply/battery/status 2>/dev/null)\"; "
                 + "echo \"CAP=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null)\"; "
                 + "echo \"ADC=$(cat /sys/devices/platform/charger/ADC_Charging_Current 2>/dev/null)\"; "
                 + "echo \"CUR=$(cat /sys/class/power_supply/battery/current_now 2>/dev/null)\"; "
                 + "echo \"INP=$(cat /sys/devices/platform/charger/input_current 2>/dev/null)\"; "
                 + "echo \"ICL=$(cat /sys/class/power_supply/mtk-master-charger/input_current_limit 2>/dev/null)\"; "
+                + "echo \"VUSB=$(cat /sys/class/power_supply/usb/voltage_now 2>/dev/null)\"; "
                 + "echo \"HVD=$(cat /sys/class/power_supply/battery/hv_disable 2>/dev/null)\"; "
+                + "echo \"HV_CHG=$(cat /sys/devices/platform/charger/High_voltage_chg_enable 2>/dev/null)\"; "
                 + "echo \"SC_EN=$(cat /sys/devices/platform/charger/enable_sc 2>/dev/null)\"; "
                 + "echo \"SC_IL=$(cat /sys/devices/platform/charger/sc_ibat_limit 2>/dev/null)\"; "
                 + "echo \"SC_SOC=$(cat /sys/devices/platform/charger/sc_tuisoc 2>/dev/null)\"; "
                 + "echo \"TEMP=$(cat /sys/class/power_supply/battery/temp 2>/dev/null)\"; "
                 + "echo \"LOOP=$loop\"; "
                 + "echo \"HAS_SCRIPT=$has\"; "
-                + "echo \"VER_OK=$ver\"";
+                + "echo \"VER_OK=$ver\"; "
+                + "echo \"CFG_MODE=$cm\"; "
+                + "echo \"CFG_ICL=$ci\"";
 
         BypassStatus st = new BypassStatus();
         ExecResult res = runSu(cmd, 8);
@@ -163,6 +204,8 @@ public final class ShellHelper {
         }
 
         st.rootGranted = true;
+        String parsedMode = BypassStatus.MODE_5V;
+        int parsedIcl = BypassStatus.DEFAULT_ICL_UA;
         String[] lines = res.output.split("\\r?\\n");
         for (String line : lines) {
             int eq = line.indexOf('=');
@@ -176,7 +219,9 @@ public final class ShellHelper {
                 case "CUR": st.currentUa = val.isEmpty() ? "-" : val; break;
                 case "INP": st.inputUa = val.isEmpty() ? "-" : val; break;
                 case "ICL": st.inputLimitUa = val.isEmpty() ? "-" : val; break;
+                case "VUSB": st.usbVoltageRaw = val; break;
                 case "HVD": st.hvDisable = val.isEmpty() ? "0" : val; break;
+                case "HV_CHG": st.hvChgEnable = val.isEmpty() ? "-" : val; break;
                 case "SC_EN": st.scEnable = val.isEmpty() ? "0" : val; break;
                 case "SC_IL": st.scIbat = val.isEmpty() ? "-" : val; break;
                 case "SC_SOC": st.scSoc = val.isEmpty() ? "-" : val; break;
@@ -184,33 +229,37 @@ public final class ShellHelper {
                 case "LOOP": st.loopActive = "1".equals(val); break;
                 case "HAS_SCRIPT": st.hasScript = "1".equals(val); break;
                 case "VER_OK": st.scriptUpToDate = "1".equals(val); break;
+                case "CFG_MODE": parsedMode = normalizeMode(val); break;
+                case "CFG_ICL":
+                    try {
+                        parsedIcl = Integer.parseInt(val);
+                    } catch (NumberFormatException ignored) {
+                        parsedIcl = BypassStatus.DEFAULT_ICL_UA;
+                    }
+                    break;
                 default: break;
             }
         }
+        st.cfgMode = parsedMode;
+        st.cfgIclUa = normalizeIcl(parsedMode, parsedIcl);
         return st;
     }
 
-    public static BypassStatus setBypass(Context context, boolean enable) {
+    public static BypassStatus setProfile(Context context, String mode, int iclUa, boolean applyIfActive) {
         BypassStatus before = readStatus();
         if (!before.rootGranted) {
             return before;
         }
-        if (!before.hasScript || !before.scriptUpToDate) {
-            ExecResult installRes = installScript(context);
-            if (installRes.code != 0 || !installRes.output.contains("INSTALL_OK")) {
-                String detail = installRes.output.trim();
-                before.errorMessage = detail.isEmpty()
-                        ? "Failed to install bp.sh v3 to /data/local/tmp"
-                        : "Failed to install bp.sh v3: " + detail;
-                return before;
-            }
+        if (!ensureScriptUpToDate(context, before)) {
+            return before;
         }
-        String action = enable ? "on" : "off";
-        ExecResult res = runSu("/system/bin/sh " + SCRIPT_PATH + " " + action, 8);
-        try {
-            Thread.sleep(enable ? 700 : 400);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+        String safeMode = normalizeMode(mode);
+        int safeIcl = normalizeIcl(safeMode, iclUa);
+        boolean liveApply = applyIfActive && before.isBypassActive();
+        String subCmd = liveApply ? "on" : "config";
+        ExecResult res = runSu("/system/bin/sh " + SCRIPT_PATH + " " + subCmd + " " + safeMode + " " + safeIcl, 8);
+        if (liveApply) {
+            sleepQuietly(BypassStatus.MODE_HV.equals(safeMode) ? 1500 : 700);
         }
         BypassStatus after = readStatus();
         if (res.code != 0 && after.errorMessage.isEmpty()) {
@@ -219,5 +268,46 @@ public final class ShellHelper {
                     : res.output.trim();
         }
         return after;
+    }
+
+    public static BypassStatus setBypass(Context context, boolean enable) {
+        BypassStatus before = readStatus();
+        if (!before.rootGranted) {
+            return before;
+        }
+        if (!ensureScriptUpToDate(context, before)) {
+            return before;
+        }
+        if (enable) {
+            String safeMode = normalizeMode(before.cfgMode);
+            int safeIcl = normalizeIcl(safeMode, before.cfgIclUa);
+            ExecResult res = runSu("/system/bin/sh " + SCRIPT_PATH + " on " + safeMode + " " + safeIcl, 8);
+            sleepQuietly(BypassStatus.MODE_HV.equals(safeMode) ? 1500 : 700);
+            BypassStatus after = readStatus();
+            if (res.code != 0 && after.errorMessage.isEmpty()) {
+                after.errorMessage = res.output.trim().isEmpty()
+                        ? ("Shell command exited with code " + res.code)
+                        : res.output.trim();
+            }
+            return after;
+        } else {
+            ExecResult res = runSu("/system/bin/sh " + SCRIPT_PATH + " off", 8);
+            sleepQuietly(400);
+            BypassStatus after = readStatus();
+            if (res.code != 0 && after.errorMessage.isEmpty()) {
+                after.errorMessage = res.output.trim().isEmpty()
+                        ? ("Shell command exited with code " + res.code)
+                        : res.output.trim();
+            }
+            return after;
+        }
+    }
+
+    private static void sleepQuietly(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 }
