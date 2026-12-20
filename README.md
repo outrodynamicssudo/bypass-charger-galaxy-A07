@@ -34,3 +34,10 @@ Push this repository to GitHub on `main` or `master` (or trigger **Run workflow*
 - **Persistent profile (`bp.conf`):** Both the app and Quick Settings tile share the selected mode and current limit via `/data/local/tmp/bp.conf`.
 - **Mode-aware watcher (`bp.sh` v4):** Keeps `hv_disable=1` in `5v` mode and `hv_disable=0` in `hv` mode without fighting your selection.
 - **Live USB rail readout & safety warnings:** Displays `V_USB` (mV and rail tag) and `hv_chg`, detects active charging-back (`Status: Charging` or `ADC > 150 mA`), and flags battery temp >= 44 C.
+
+> **⚠️ Disclaimer (Do At Your Own Risk / DWYOR)**
+> This tool modifies low-level charging and power-supply sysfs nodes with root privileges. I am not responsible for any damage, bricked devices, battery degradation, overheating, charger/cable failure, data loss, or voided warranty resulting from using this app or script. Proceed entirely at your own risk.
+
+## Tested On
+- **Device:** Samsung Galaxy A07 4G (Helio G99 / UPM6922P) (Temproot Dirty Frag)
+- **Software:** One UI 9 (November Security Patch). 
