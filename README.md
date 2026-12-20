@@ -1,5 +1,9 @@
 # Bypass Charging A07 (Quick Settings Tile) - v1.3
 
+| Bypass OFF (5V / 9V Profile) | Devcheck (battery)
+| :---: | :---: |
+| <img src="screenshotqq.png" width="260" alt="Bypass OFF" /> | <img src="screenshotqp.png" width="260" alt="Devcheck" /> |
+
 Lightweight pure-Java Android root utility (no external dependencies) for toggling hardware-level bypass charging (`bp.sh`) on Samsung Galaxy A07 4G (Helio G99 / UPM6922P) from the app or directly from Quick Settings / Control Center.
 
 **Package ID:** `com.a07.bypass`
