@@ -6,7 +6,7 @@ Lightweight pure-Java Android root utility (no external dependencies) for toggli
 
 ## Requirements
 - Root access via KernelSU Next (or compatible `su` binary)
-- Android 8.0+ (API 26+)
+- Samsung Galaxy a07 4g (maybe it works on other phones) I only tested it on Samsung A07 4G due to phone limitations
 
 ## Build with GitHub Actions
 Push this repository to GitHub on `main` or `master` (or trigger **Run workflow** in the **Actions** tab). Download the compiled `app-debug.apk` from the **`BypassA07-APK`** workflow artifact.
